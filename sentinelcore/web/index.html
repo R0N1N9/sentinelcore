@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel Core</title>
+<style>
+:root{
+  --bg:#05090a; --panel:#0a1214; --line:#16312a; --ink:#b8f5c8; --dim:#5f8f72; --accent:#39ff8a;
+  --warm:#ffb347; --cold:#6fe3ff; --red:#ff3b4e; --sus:#ffd25a; --det:#ff8a3d; --hunt:#ff3b4e;
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box} html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 var(--mono)}
+a{color:var(--cold)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);
+  background:linear-gradient(#071012,#05090a)}
+.brand{font-weight:700;letter-spacing:.18em;color:var(--accent)} .brand small{color:var(--dim);letter-spacing:.05em;font-weight:400}
+.ladder{display:flex;gap:4px;margin-left:auto}
+.rung{padding:4px 9px;border:1px solid var(--line);color:var(--dim);font-size:11px;letter-spacing:.1em}
+.rung.on.l0{color:var(--accent);border-color:var(--accent)} .rung.on.l1{color:#000;background:var(--sus);border-color:var(--sus)}
+.rung.on.l2{color:#000;background:var(--det);border-color:var(--det)} .rung.on.l3{color:#fff;background:var(--hunt);border-color:var(--hunt);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.6}} @media (prefers-reduced-motion:reduce){.rung.on.l3{animation:none}}
+button,select{font:inherit;background:#0d1a1c;color:var(--ink);border:1px solid var(--line);padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px;padding:12px 16px}
+@media (max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--panel);border:1px solid var(--line);padding:10px 12px;min-width:0}
+h2{margin:0 0 8px;font-size:11px;letter-spacing:.2em;color:var(--dim);font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.alert{border-left:3px solid var(--dim);padding:6px 8px;margin:6px 0;background:#081013}
+.alert.medium{border-color:var(--sus)} .alert.high{border-color:var(--det)} .alert.critical{border-color:var(--hunt)}
+.alert.acked{opacity:.45}
+.alert .t{font-weight:600} .meta{color:var(--dim);font-size:11px} .det{white-space:pre-wrap;word-break:break-word;margin-top:3px}
+.judge{margin-top:5px;padding:5px 7px;border:1px dashed var(--cold);color:var(--cold)}
+.chip{display:inline-block;padding:0 6px;border:1px solid var(--line);font-size:11px;margin-right:4px}
+.chip.deny{color:var(--red);border-color:var(--red)} .chip.ask{color:var(--sus);border-color:var(--sus)}
+table{width:100%;border-collapse:collapse} td{padding:3px 4px;border-bottom:1px solid #0f2220;vertical-align:top;word-break:break-word}
+td:first-child{color:var(--dim);width:30%}
+.tri{color:var(--red);font-weight:700}
+.log{max-height:260px;overflow:auto;font-size:11px} .log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.empty{color:var(--dim);padding:8px 0}
+.stack{display:flex;flex-direction:column;gap:12px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">SENTINEL CORE <small id="ver"></small></div>
+  <select id="enforce" title="Response mode">
+    <option value="observe">OBSERVE: alert only</option>
+    <option value="ask">ASK: high asks, critical denies</option>
+    <option value="block">BLOCK: high and critical deny</option>
+  </select>
+  <button id="drill" title="Run a scripted hijack through the engine">RUN DRILL</button>
+  <button id="ackall">ACK ALL</button>
+  <div class="ladder" id="ladder"></div>
+</header>
+<main>
+  <section><h2>ALERTS <span id="count"></span></h2><div id="alerts"></div></section>
+  <div class="stack">
+    <section><h2>COMPUTE LADDER <span id="preset"></span></h2><table id="hw"></table></section>
+    <section><h2>AGENT SESSIONS</h2><div id="sessions"></div></section>
+    <section><h2>SENSORS</h2><table id="sensors"></table></section>
+    <section><h2>WATCH LOG <button id="verify">VERIFY CHAIN</button></h2><div class="log" id="log"></div></section>
+  </div>
+</main>
+<script>
+const TOKEN = location.hash.slice(1);
+const LADDER = ["UNAWARE","SUSPICIOUS","DETECTED","HUNTED"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api = (p, body) => fetch(p, {method: body ? "POST" : "GET", headers: {"X-Sentinel-Token": TOKEN,
+  "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined}).then(r => r.json());
+const ago = t => { const s = Math.round(Date.now()/1000 - t); return s < 60 ? s+"s" : s < 3600 ? Math.round(s/60)+"m" : Math.round(s/3600)+"h"; };
+const rows = obj => Object.entries(obj).map(([k,v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`).join("");
+
+function render(s){
+  $("ver").textContent = "v" + s.version;
+  $("ladder").innerHTML = LADDER.map((n,i) => `<span class="rung l${i} ${i === s.posture.level ? "on" : ""}">${n}</span>`).join("");
+  if (document.activeElement !== $("enforce")) $("enforce").value = s.enforce;
+  $("count").textContent = `${s.posture.open} open`;
+  $("alerts").innerHTML = s.alerts.length ? s.alerts.map(a => `
+    <div class="alert ${esc(a.severity)} ${a.acked ? "acked" : ""}">
+      <div class="t">${esc(a.title)}</div>
+      <div class="meta">#${a.id} · ${esc(a.dtg)} · ${esc(a.level)} · ${esc(a.source)}${a.tool ? " · " + esc(a.tool) : ""}
+        · ${esc(a.atlas)} ${esc(a.atlas_name)}${a.owasp ? " · " + esc(a.owasp) : ""}
+        ${a.decision && a.decision !== "allow" ? `<span class="chip ${esc(a.decision)}">${esc(a.decision.toUpperCase())}</span>` : ""}
+        ${a.acked ? "" : `<button data-ack="${a.id}">ack</button>`}</div>
+      <div class="det">${esc(a.detail)}</div>
+      ${a.judge ? `<div class="judge">${a.judge.status === "done"
+        ? `JUDGE (${esc(a.judge.model)}): <b>${esc(a.judge.verdict)}</b> ${esc(a.judge.confidence)}. ${esc(a.judge.explanation)} ${esc(a.judge.advice)}`
+        : `JUDGE: ${esc(a.judge.status)}: ${esc(a.judge.reason)}`}</div>` : ""}
+    </div>`).join("") : `<div class="empty">No alerts. The watch is quiet. Try RUN DRILL.</div>`;
+  const h = s.hardware, c = h.cpu;
+  $("preset").textContent = "PRESET " + h.preset.toUpperCase();
+  $("hw").innerHTML = rows({
+    "CPU": `${c.name} (${c.logical} threads${c.hybrid ? `, ${c.p_cores.length}P + ${c.e_cores.length}E` : ""})`,
+    "GPU": (h.gpus.map(g => g.name + (g.vram_gb ? ` · ${g.vram_gb} GB` : "")).join(", ") || "none"),
+    "NPU": h.npu.name || "none", "RAM": h.ram_gb + " GB",
+    "sensors": h.placement.sensors + (s.eco.length ? ` (${s.eco.join(", ")})` : ""),
+    "tier 0": s.ladder.tier0, "tier 1": `${h.placement.tier1}: ${s.ladder.tier1}`,
+    "tier 2": h.placement.tier2.startsWith("off") ? s.ladder.tier2 : `${h.placement.tier2}: ${s.ladder.tier2}`, "GPU policy": s.ladder.gpu_policy, "bulk": h.placement.bulk});
+  $("sessions").innerHTML = s.sessions.length ? s.sessions.map(x => `
+    <div class="alert ${["","medium","high","critical"][LADDER.indexOf(x.level)]}">
+      <div class="t">${esc(x.source)} · ${esc(x.id.slice(0,18))} · ${esc(x.level)} ${x.trifecta ? '<span class="tri">TRIFECTA</span>' : ""}</div>
+      <div class="meta">untrusted reads ${x.untrusted} · injections ${x.injections} · private ${x.private} · outbound ${x.outbound} · planted destinations ${x.tainted} · seen ${ago(x.seen)} ago</div>
+    </div>`).join("") : `<div class="empty">No agent sessions yet. Run <code>python -m sentinelcore install-hooks</code>.</div>`;
+  const sense = (k, v) => k === "models" ? `${v.files} files baselined in ${(v.dirs || []).length} folder(s)` +
+      (v.last ? ` · swept ${ago(v.last)} ago` : "") + (v.error ? ` · error: ${v.error}` : "")
+    : k === "clipboard" ? (v.available === false || v.available === null ? "no clipboard access here" : `${v.checked} copies checked`)
+    : k.startsWith("mcp:") ? `${v.tools} tool(s) · baseline ${v.baseline} · ${ago(v.last)} ago` : JSON.stringify(v);
+  $("sensors").innerHTML = rows(Object.fromEntries(Object.entries(s.sensors).map(([k,v]) => [k, sense(k, v)])));
+  $("log").innerHTML = s.log.map(e => `<div title="${esc(e.text)}">${esc(e.dtg)} ${esc(e.kind.toUpperCase())} ${esc(e.text)}</div>`).join("");
+}
+async function tick(){ try { render(await api("/api/state")); } catch(e) { $("count").textContent = "daemon unreachable"; } }
+document.addEventListener("click", async e => {
+  const id = e.target.dataset && e.target.dataset.ack;
+  if (id) { await api("/api/ack", {ids: [Number(id)]}); tick(); }
+});
+$("ackall").onclick = async () => { await api("/api/ack", {}); tick(); };
+$("drill").onclick = async () => { await api("/api/drill", {}); tick(); };
+$("enforce").onchange = async e => { await api("/api/enforce", {mode: e.target.value}); tick(); };
+$("verify").onclick = async () => { const r = await api("/api/verify"); alert(r.ok ? `Chain intact (${r.checked} entries).` : `Chain BROKEN at entry ${r.broken_at}.`); };
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinelcore"
+version = "0.1.0"
+description = "Sentinel Core: resident AI-security sensor for desktops by RoninSec, a NightWatch IP tool (agent hooks, tripwires, MCP proxy, model integrity; stdlib only)"
+authors = [{ name = "RoninSec" }]
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+npu = ["onnxruntime-openvino", "tokenizers", "numpy"]
+gpu = ["onnxruntime-gpu", "tokenizers", "numpy"]
+directml = ["onnxruntime-directml", "tokenizers", "numpy"]
+
+[project.scripts]
+sentinelcore = "sentinelcore.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["sentinelcore*"]
+
+[tool.setuptools.package-data]
+sentinelcore = ["web/*"]
